@@ -1,4 +1,4 @@
-import { canPersonSeeItem, canSeeArea, completeModule, getAssessmentForItem, getAttemptResults, getAttestation, getItemAccessRules, getLibraryItem, getModule, getOutstandingChangeAlertForItem, hasOutstandingChangeAlerts, hasViewedAllModuleItems, itemFiles, listAreas, listLibraryItems, listModuleItems, listStructure, personByUserId, recordItemView } from "@mantle/db/tenant";
+import { canPersonSeeItem, canSeeArea, completeModule, countAttempts, getAssessmentForItem, getAttemptResults, getAttestation, getItemAccessRules, getLatestPassedAttempt, getLibraryItem, getModule, getOutstandingChangeAlertForItem, hasOutstandingChangeAlerts, hasViewedAllModuleItems, itemFiles, listAreas, listLibraryItems, listModuleItems, listStructure, personByUserId, recordItemView } from "@mantle/db/tenant";
 import { needsConversion } from "@mantle/documents/convert";
 import { ACCEPT_ATTR } from "@mantle/platform/files";
 import { can } from "@mantle/platform/identity";
@@ -160,6 +160,23 @@ export default async function Item({
       ? await getAttemptResults(db, attemptId)
       : null;
 
+  // Count how many attempts this person has made for this assessment+module.
+  // Used to show "Attempt N" in the results banner and intro.
+  const attemptNum = isAssessmentItem && viewerPerson && assessment
+    ? await countAttempts(db, viewerPerson.id, assessment.id, moduleId!)
+    : null;
+
+  // Lock the knowledge check once passed — unless the content item was updated
+  // after the pass (new publishedAt > submittedAt), in which case re-attestation
+  // is needed and the learner should retake.
+  const latestPassedAttempt = isAssessmentItem && viewerPerson && assessment && !attemptResults
+    ? await getLatestPassedAttempt(db, viewerPerson.id, assessment.id, moduleId!)
+    : null;
+  const contentUpdatedSincePass = latestPassedAttempt && found.published?.publishedAt
+    ? new Date(found.published.publishedAt) > latestPassedAttempt.submittedAt
+    : false;
+  const assessmentLocked = !!(latestPassedAttempt && !contentUpdatedSincePass);
+
   return (
     <AppShell ctx={ctx} active="library">
       <p className="crumb"><Link href="/library">{t("library.back")}</Link></p>
@@ -242,13 +259,20 @@ export default async function Item({
                 // Results panel — shown after submission
                 <div className="quiz-results">
                   <div className={`quiz-results-banner ${attemptResults.passed ? "quiz-results-banner--pass" : "quiz-results-banner--fail"}`}>
+                    {attemptNum ? (
+                      <div className="quiz-results-attempt">{t("learning.quiz_attempt_number", { n: String(attemptNum) })}</div>
+                    ) : null}
                     <div className="quiz-results-score">{attemptResults.score}%</div>
                     <div className="quiz-results-verdict">
                       {attemptResults.passed
                         ? viewerPerson
                           ? t("learning.quiz_passed_named", { name: viewerPerson.fullName })
                           : t("learning.quiz_passed")
-                        : t("learning.quiz_failed")}
+                        : attemptResults.score < 50
+                          ? t("learning.quiz_failed_low")
+                          : attemptResults.score < 70
+                            ? t("learning.quiz_failed_mid")
+                            : t("learning.quiz_failed_near")}
                     </div>
                     {moduleRecord ? (
                       <div className="quiz-results-module">{t("learning.quiz_module_label")}: {moduleRecord.title}</div>
@@ -311,11 +335,30 @@ export default async function Item({
                     </form>
                   ) : null}
                 </div>
+              ) : assessmentLocked ? (
+                // Locked — learner already passed and content has not changed
+                <div className="quiz-locked">
+                  <div className="quiz-locked-icon" aria-hidden="true">✓</div>
+                  <p className="quiz-locked-title">{t("learning.quiz_already_passed")}</p>
+                  <p className="quiz-locked-body">{t("learning.quiz_already_passed_hint")}</p>
+                  <Link
+                    href={`/library/${item.id}?moduleId=${moduleId}&attempt=${latestPassedAttempt!.id}`}
+                    className="quiz-locked-results-link"
+                  >
+                    {t("learning.quiz_view_results")}
+                  </Link>
+                </div>
               ) : (
                 // Fresh quiz form
                 <form action={submitAssessmentAction} className="quiz-form">
                   {!gate1Met ? (
                     <div className="quiz-gate1-warning">{t("learning.quiz_gate1_warning")}</div>
+                  ) : null}
+                  {contentUpdatedSincePass ? (
+                    <div className="quiz-updated-notice">{t("learning.quiz_content_updated")}</div>
+                  ) : null}
+                  {attemptNum !== null && attemptNum > 0 ? (
+                    <p className="quiz-attempt-label">{t("learning.quiz_attempt_number", { n: String(attemptNum + 1) })}</p>
                   ) : null}
                   <p className="quiz-intro">{t("learning.quiz_intro", { passing: String(assessment.passingScore) })}</p>
                   <input type="hidden" name="assessmentId" value={assessment.id} />
@@ -469,7 +512,9 @@ export default async function Item({
                   href={`/library/${nextModuleItem.id}?moduleId=${moduleId}`}
                   className="my-module-action-btn primary"
                 >
-                  {t("learning.action_next")}: {nextModuleItem.title} →
+                  {nextModuleItem.assessmentOnly
+                    ? t("learning.quiz_knowledge_check")
+                    : `${t("learning.action_next")}: ${nextModuleItem.title}`} →
                 </Link>
               ) : null}
             </div>

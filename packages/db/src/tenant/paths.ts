@@ -168,7 +168,7 @@ export async function removeItemFromModule(db: TenantDb, moduleId: string, itemI
 
 export async function listModuleItems(db: TenantDb, moduleId: string) {
   return db
-    .select({ id: libraryItems.id, title: libraryItems.title, rank: moduleItems.rank })
+    .select({ id: libraryItems.id, title: libraryItems.title, rank: moduleItems.rank, assessmentOnly: libraryItems.assessmentOnly })
     .from(moduleItems)
     .innerJoin(libraryItems, eq(moduleItems.itemId, libraryItems.id))
     .where(eq(moduleItems.moduleId, moduleId))

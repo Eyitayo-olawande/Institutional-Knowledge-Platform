@@ -311,6 +311,44 @@ export async function getAttemptResults(
   };
 }
 
+export async function getLatestPassedAttempt(
+  db: TenantDb,
+  personId: string,
+  assessmentId: string,
+  moduleId: string,
+): Promise<{ id: string; submittedAt: Date } | null> {
+  const [row] = await db
+    .select({ id: assessmentAttempts.id, submittedAt: assessmentAttempts.submittedAt })
+    .from(assessmentAttempts)
+    .where(and(
+      eq(assessmentAttempts.personId, personId),
+      eq(assessmentAttempts.assessmentId, assessmentId),
+      eq(assessmentAttempts.moduleId, moduleId),
+      eq(assessmentAttempts.passed, true),
+    ))
+    .orderBy(assessmentAttempts.submittedAt)
+    .limit(1);
+  if (!row?.submittedAt) return null;
+  return { id: row.id, submittedAt: row.submittedAt };
+}
+
+export async function countAttempts(
+  db: TenantDb,
+  personId: string,
+  assessmentId: string,
+  moduleId: string,
+): Promise<number> {
+  const rows = await db
+    .select({ id: assessmentAttempts.id })
+    .from(assessmentAttempts)
+    .where(and(
+      eq(assessmentAttempts.personId, personId),
+      eq(assessmentAttempts.assessmentId, assessmentId),
+      eq(assessmentAttempts.moduleId, moduleId),
+    ));
+  return rows.length;
+}
+
 // ── Admin read (includes isCorrect for the builder UI) ───────────────────────
 
 export type AssessmentAdminOption = { id: string; optionText: string; isCorrect: boolean; sortOrder: number };
